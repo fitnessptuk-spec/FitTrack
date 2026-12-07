@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# FitTrack water reminder — companion to the snax2.fittrack shell plugin.
+# The plugin only writes data; this script only READS it and notifies.
+#
+# It runs from the systemd user timer (hourly 10:00-19:00; omarchy hooks have
+# no timed event, which is why this is not an *.d hook). Sends one
+# notification when today's logged water is below the goal; when the goal is
+# met or unset it does nothing.
+#
+# Test switches: --force ignores the active-hours guard, --verbose prints the
+# decision instead of swallowing it. FITTRACK_DATA overrides the data file
+# (used by tests).
+set -euo pipefail
+
+DATA="${FITTRACK_DATA:-$HOME/.local/share/omarchy/plugins/snax2.fittrack/data.json}"
+ACTIVE_FROM=10   # first hour that may remind
+ACTIVE_TO=20     # last hour is ACTIVE_TO-1
+
+FORCE=0
+VERBOSE=0
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=1 ;;
+    --verbose) VERBOSE=1 ;;
+  esac
+done
+
+say() { [ "$VERBOSE" = "1" ] && printf '%s\n' "$*" >&2 || true; }
+
+HOUR=$((10#$(date +%H)))
+if [ "$FORCE" != "1" ] && { [ "$HOUR" -lt "$ACTIVE_FROM" ] || [ "$HOUR" -ge "$ACTIVE_TO" ]; }; then
+  say "outside active hours ($HOUR), staying quiet"
+  exit 0
+fi
+
+read -r WATER GOAL < <(python3 - "$DATA" "$(date +%F)" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        data = json.load(f)
+except Exception:
+    # no file yet / unreadable: nothing logged is not a reason to nag
+    print("0 0")
+    sys.exit(0)
+goals = data.get("goals") or {}
+day = (data.get("days") or {}).get(sys.argv[2]) or {}
+print(int(day.get("water") or 0), int(goals.get("water") or 0))
+PY
+)
+
+if [ "$GOAL" -le 0 ]; then
+  say "no water goal set, staying quiet"
+  exit 0
+fi
+if [ "$WATER" -ge "$GOAL" ]; then
+  say "goal already met ($WATER/$GOAL ml), staying quiet"
+  exit 0
+fi
+
+say "reminding: $WATER/$GOAL ml"
+# md-water (U+F058C) as the notification glyph, same icon as in the panel
+omarchy-notification-send -g $'\U000F058C' "FitTrack: woda" \
+  "zalogowane $WATER z $GOAL ml — czas się napić"

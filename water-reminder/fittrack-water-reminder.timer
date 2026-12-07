@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly FitTrack water check (10:00-19:00), see fittrack-water-reminder.service
+
+[Timer]
+OnCalendar=*-*-* 10..19:*:00
+RandomizedDelaySec=90
+
+[Install]
+WantedBy=timers.target
