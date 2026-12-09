@@ -1,61 +1,87 @@
 # FitTrack — Omarchy plugin
 
-Dumbbells on the bar + panel: meals, workouts, water, weight, macros, weekly summary, kcal trend, and day series. Works in Omarchy (Quickshell, Qt Quick).
-The interface is in shell language — `pl` and `en` directories in `i18n/`.
+A dumbbell on the bar plus a panel: meals, workouts, water, weight, macros, a
+weekly summary, a kcal trend and day streaks. Runs on Omarchy (Quickshell, Qt
+Quick). The interface follows the shell's language — `pl` and `en` catalogs
+live in `i18n/`.
 
-Version: 1.1.0 (data schema **v3** — `days` + `archive`).
+Version: 1.1.1 (data schema **v3** — `days` + `archive`).
 
 ## Installation
 
-1. Unzip to `~/.config/omarchy/plugins/` to create the directory `~/.config/omarchy/plugins/snax2.fittrack/` (the directory name must equal the `id` from `manifest.json`).
-
+1. Unzip into `~/.config/omarchy/plugins/` so that the directory
+   `~/.config/omarchy/plugins/snax2.fittrack/` exists (the directory name must
+   equal the `id` in `manifest.json`).
 2. Enable the plugin:
 
-```bash
-omarchy plugin enable snax2.fittrack --section right
-```
+   ```bash
+   omarchy plugin enable snax2.fittrack --section right
+   ```
 
-If the pill doesn't appear immediately: `omarchy-shell shell reloadPlugins`.
-3. The data goes to `~/.local/share/omarchy/plugins/snax2.fittrack/data.json`,
+   If the pill does not show up right away: `omarchy-shell shell reloadPlugins`.
+3. Data lives in `~/.local/share/omarchy/plugins/snax2.fittrack/data.json`.
+   Once a day, before the first write of the day, the panel also makes
+   `data.json.bak` — the file as it looked at the start of that day.
 
-and once a day, before the first save of the day, the panel creates `data.json.bak`.
+Want your own prefix (e.g. `marek.fittrack`)? Change the directory name, the
+`id` in `manifest.json`, `moduleName` and `ipcTarget` in `Panel.qml`,
+`moduleName` in `BarWidget.qml`, and the `dataDir` path in `Panel.qml`.
 
-If you want a custom prefix (e.g., `marek.fittrack`): change the directory name, `id` in `manifest.json`, `moduleName` and `ipcTarget` in `Panel.qml`, `moduleName` in `BarWidget.qml`, and the `dataDir` path in `Panel.qml`.
+## Using it
 
-## Operation
+- **left click** on the dumbbell — the panel; **right click** — a notification
+  with just the numbers (no meal names);
+- `j` / `k` or `↑` / `↓` — walk the Today / Week / Goals segments, `Enter` or
+  `Space` opens the selected one;
+- `h` / `l` or `←` / `→` — step the day back / forward (the panel shows a week,
+  so at most 6 days back);
+- `m` / `w` / `g` — jump straight into the meal / workout / weight form, so
+  logging is two keys; `Tab` walks the form's fields, `Enter` adds the entry;
+- clicking a row edits it in place (keeping its id and time); a removed row
+  comes back through **Undo** (a 5 s chip).
 
-- **left click** on the hantelek — panel; **right click** — notification with only numbers (without meal names);
-- `j` / `k` or `↑` / `↓` — Today / Week / Goals pages, `Enter` or `Space`
-opens the selected one;
-- `h` / `l` or `←` / `→` — a day back / forward (the panel shows a week,
-so a maximum of 6 days back);
-- `m` / `w` / `g` — jumps directly to the meal / workout / weight form; `Tab`
+## Water intake
 
-walks around the form, `Enter` adds an entry;
-- clicking on a row allows you to edit it (retaining the ID and time); a deleted row can be returned by pressing "Undo".
+- the **Today** page carries a water block: a glyph, today's intake against the
+  goal in ml, quick chips **−250 / +250 / +500 ml**, and a thin animated
+  progress bar;
+- the daily goal is set on the **Goals** page (`Water (ml)`); a goal of `0`
+  hides the block's progress and never notifies;
+- reaching the goal fires a one-shot notification ("Water goal reached") — at
+  most once per day, so later writes that day stay quiet;
+- every tap is clamped to the valid range (0–20000 ml) and written to
+  `data.json` like any other entry: a day's water survives restarts, lands in
+  the daily backup, and is exported and imported with everything else.
 
-## Data: reading window and archive
+## Data: read window and archive
 
-- `days` — the last 120 days: these are used for charts, weeks, series, and quick add presets;
-
-- `archive` — everything older, **stays in the same file**: reading and writing
-do not delete anything;
-- clearing the archive is a conscious decision — the third button on the Targets tab
-(only visible when the archive contains something), armed with a second click in 10 seconds.
-Before the archive disappears, the panel writes a **full** copy of the file to
-`~/Downloads/fittrack-archive-<data-HHmm>.json`, and `Import` can
-read it back (this is the same glob that imports);
-- `Export` copies the current file to `~/Downloads/fittrack-<data>.json`,
-`Import` loads the latest matching file — also after arming;
-- the footer shows how many days are in the window, how many are in the archive, and when the save was made.
+- `days` — the last 120 days: charts, weeks, streaks and quick-add presets all
+  read from here;
+- `archive` — everything older, **kept in the same file**: reading and writing
+  never delete anything;
+- emptying the archive is a deliberate decision — a third button on the Goals
+  page (visible only while the archive holds something), armed by a second
+  click within 10 s. Before the archive disappears, the panel writes a **full**
+  copy of the file to `~/Downloads/fittrack-archive-<date-HHmm>.json`, and
+  `Import` can read it back (the same glob Import uses, so recovery is one
+  click). The delete only goes through while the live dataset is still
+  byte-identical to that copy and carries the same revision the first click
+  armed — any change in between (a logged meal, a hand edit) aborts the
+  operation and leaves the archive alone;
+- `Export` copies the current file to `~/Downloads/fittrack-<date>.json`;
+  `Import` reads the newest matching file — also after arming, and validated
+  before it overwrites anything;
+- the footer shows how many days are in the window, how many in the archive,
+  and when the last save happened.
 
 ## Tests and checks
 
 ```bash
-node tests/model.test.js # 108 model tests, without QML and without touching data
-omarchy plugin validate <directory> # manifest and entry points
-omarchy agent look plugin <directory> # render pills on the bar + QML errors
+node tests/model.test.js               # 116 model tests, no QML, no touch of data
+omarchy plugin validate <directory>    # manifest and entry points
+omarchy agent look plugin <directory>  # renders the pill on a bar + QML errors
 ```
 
-`PLAN.md` is the project notes (what's in the panel and why, errors made
-in §6) — for those who want to dig into the code.
+`PLAN.md` holds the design notes (what is in the panel and why, mistakes made
+in §6) — for anyone willing to dig into the code. A Polish README is kept
+alongside as `README.pl.md`.

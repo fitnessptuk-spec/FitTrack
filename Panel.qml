@@ -469,6 +469,12 @@ Panel {
   // the parse again, which is idempotent.
   function commit(next) {
     root.backupBeforeWrite()
+    // Every write advances the revision. It is the identity the purge's
+    // snapshot gate compares against and what the arm/purged messages show,
+    // so it must advance on every path through commit — including imports,
+    // whose own file may carry any revision or none.
+    next.rev = (root.fitData && typeof root.fitData.rev === "number")
+      ? root.fitData.rev + 1 : 1
     root.fitData = next
     dataFile.setText(Model.serialize(next))
     Qt.callLater(function() { dataFile.reload() })
@@ -522,12 +528,15 @@ Panel {
     onTriggered: { root.dataStatusMsg = ""; root.dataStatusBad = false }
   }
   // `pluralCount` asks for a plural form (strings.tn) instead of the plain one:
-  // the archive messages count days and Polish needs the right form.
-  function setStatus(key, arg, bad, pluralCount) {
+  // the archive messages count days and Polish needs the right form. `arg2`
+  // fills the second placeholder (the purge messages carry a revision next to
+  // the day count or the copy's name).
+  function setStatus(key, arg, bad, pluralCount, arg2) {
     var msg = pluralCount === undefined || pluralCount === null
       ? strings.t(key)
       : strings.tn(key, pluralCount)
     if (arg !== undefined && arg !== null && arg !== "") msg = msg.arg(arg)
+    if (arg2 !== undefined && arg2 !== null && arg2 !== "") msg = msg.arg(arg2)
     root.dataStatusMsg = msg
     root.dataStatusBad = bad === true
     statusTimer.restart()
@@ -633,20 +642,33 @@ Panel {
   // permanent). Emptying the archive stays possible but deliberate: the button
   // arms for 10 s like the import does, and the purge first writes a full copy
   // of the file to ~/Downloads under the fittrack-*.json glob — so Import, one
-  // click, puts the archived days back.
+  // click, puts the archived days back. The delete then only completes while
+  // the live dataset is still byte-identical to that copy: a change in between
+  // (a logged meal, a watcher reload of a hand edit) aborts it and keeps
+  // everything — see Model.matchesSnapshot.
   property bool pendingPurge: false
   property string pendingDumpName: ""
+  // The revision the arm stamped, and the byte-exact copy the confirm wrote:
+  // both tie the confirmation and the completion to one specific dataset.
+  property int pendingPurgeRev: -1
+  property string pendingSnapshotText: ""
   Timer {
     id: purgeTimer
     interval: 10000
     onTriggered: {
       if (!root.pendingPurge) return
-      root.pendingPurge = false
       // The arm also covers the write itself, so a save that comes back after
       // the window closes finds no pending dump to act on.
-      root.pendingDumpName = ""
+      root.clearPendingPurge()
       root.setStatus("data.purgeTimeout", "", true)
     }
+  }
+  function clearPendingPurge() {
+    root.pendingPurge = false
+    root.pendingDumpName = ""
+    root.pendingPurgeRev = -1
+    root.pendingSnapshotText = ""
+    purgeTimer.stop()
   }
 
   // The copy is written from memory through its own FileView (same pattern as
@@ -658,31 +680,46 @@ Panel {
     watchChanges: false
     atomicWrites: true
     printErrors: false
-    // The archive is emptied only once the copy is provably on disk — an
-    // unwritable ~/Downloads must turn the click into an error, not a deletion.
+    // The archive is emptied only once the copy is provably on disk AND the
+    // live dataset is still identical to it — an unwritable ~/Downloads must
+    // turn the click into an error, not a deletion, and a dataset that moved
+    // while the copy was being written must abort, not purge.
     onSaved: {
       if (root.pendingDumpName === "") return
       var name = root.pendingDumpName
-      root.pendingPurge = false
-      root.pendingDumpName = ""
-      purgeTimer.stop()
+      if (!Model.matchesSnapshot(root.fitData, root.pendingSnapshotText)) {
+        root.clearPendingPurge()
+        root.setStatus("data.purgeAborted", "", true)
+        return
+      }
+      root.clearPendingPurge()
       root.commit(Model.clearArchive(root.fitData))
       root.setStatus("data.purged", name)
     }
     onSaveFailed: {
       if (root.pendingDumpName === "") return
-      root.pendingPurge = false
-      root.pendingDumpName = ""
+      root.clearPendingPurge()
       root.setStatus("data.purgeFail", "", true)
     }
   }
 
   function purgeArchiveClicked() {
     if (root.archivedDays === 0) return
+    var rev = (root.fitData && typeof root.fitData.rev === "number") ? root.fitData.rev : 0
     if (!root.pendingPurge) {
       root.pendingPurge = true
+      // The arm stamps the revision the user is about to confirm against.
+      root.pendingPurgeRev = rev
       purgeTimer.restart()
       root.setStatus("data.purgeArm", root.fmt(root.archivedDays), false, root.archivedDays)
+      return
+    }
+    // Confirm: if the dataset moved since the arm (a logged meal, a hand
+    // edit), the confirmation the user saw is stale — abort; the next click
+    // arms fresh against the current state.
+    if (rev !== root.pendingPurgeRev) {
+      root.clearPendingPurge()
+      root.setStatus("data.purgeStale", "", true)
       return
     }
     // The stamp comes from the date parts, not from Qt.formatDate: the name of
@@ -697,8 +734,11 @@ Panel {
     if (mm.length < 2) mm = "0" + mm
     var name = "fittrack-archive-" + root.todayKey + "-" + hh + mm + ".json"
     root.pendingDumpName = name
+    // The snapshot is the byte-exact copy about to be written; onSaved
+    // compares the live dataset against it before emptying the archive.
+    root.pendingSnapshotText = Model.serialize(root.fitData)
     archiveDumpFile.path = root.downloadsDir + "/" + name
-    archiveDumpFile.setText(Model.serialize(root.fitData))
+    archiveDumpFile.setText(root.pendingSnapshotText)
   }
 
   // One-shot congratulations. Keyed by day and fired from memory, so reaching

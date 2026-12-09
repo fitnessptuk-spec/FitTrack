@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "snax2.fittrack",
   "name": "FitTrack",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "snax2",
   "description": "Strength training and nutrition tracker: kcal, macros, workouts, streaks",
   "kinds": [

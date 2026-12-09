@@ -51,7 +51,8 @@ var LIMITS = {
   waterMax: 20000,
   waterStep: 250,
   weightMin: 20,
-  weightMax: 400
+  weightMax: 400,
+  revMax: 1000000000
 }
 
 function defaultGoals() {
@@ -60,7 +61,7 @@ function defaultGoals() {
 }
 
 function emptyData() {
-  return { version: SCHEMA_VERSION, goals: defaultGoals(), days: {}, archive: {} }
+  return { version: SCHEMA_VERSION, rev: 0, goals: defaultGoals(), days: {}, archive: {} }
 }
 
 // Number coercion with clamping. Empty / non-numeric input yields `fallback`
@@ -260,7 +261,14 @@ function parseData(raw) {
     // to their defaults, the `archive` map appears, and the days that aged out of
     // the read window move into it. The next write stores all of that, so the
     // migration needs no separate pass and loses nothing.
+    //
+    // `rev` travels through every parse: the purge's snapshot gate compares
+    // serialized datasets byte for byte, so the key order below is part of the
+    // contract — constructors must emit it in this order (version, rev, goals,
+    // days, archive) or identical content would serialize differently and a
+    // legit purge would be aborted as stale.
     version: SCHEMA_VERSION,
+    rev: clampInt(parsed.rev, 0, LIMITS.revMax, 0),
     goals: normalizeGoals(parsed.goals),
     days: split.days,
     archive: split.archive
@@ -478,6 +486,10 @@ function nextTimeFor(data, key, fallback) {
 function cloneData(data) {
   return {
     version: SCHEMA_VERSION,
+    // The revision travels with every clone too, in the same key order as
+    // parseData emits it (see the comment there): the commit in Panel.qml is
+    // what advances it, but a clone must not silently drop it.
+    rev: (data && typeof data.rev === "number") ? data.rev : 0,
     goals: Object.assign({}, data.goals),
     days: Object.assign({}, data.days),
     // The archive travels with every write: forgetting it here is how a day of
@@ -784,4 +796,16 @@ function clearArchive(data) {
   var next = cloneData(data)
   next.archive = {}
   return next
+}
+
+// The purge's safety gate. The backup on disk is a byte-exact copy of the
+// dataset as it was serialized at the confirm click; the archive may only be
+// emptied while the live dataset is still byte-identical to that copy. If
+// anything changed while the copy was being written — a logged meal, a watcher
+// reload of a hand edit, a bumped revision — days could exist in the live
+// archive that the backup never saw, and purging would destroy them for good.
+// So: identical → true (purge), anything else → false (abort, keep everything).
+function matchesSnapshot(data, snapshotText) {
+  if (typeof snapshotText !== "string" || snapshotText === "") return false
+  return serialize(data) === snapshotText
 }
