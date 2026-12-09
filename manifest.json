@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "snax2.fittrack",
+  "name": "FitTrack",
+  "version": "1.1.0",
+  "author": "snax2",
+  "description": "Strength training and nutrition tracker: kcal, macros, workouts, streaks",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "FitTrack",
+    "description": "Log meals and workouts, watch kcal, macros and streaks",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
