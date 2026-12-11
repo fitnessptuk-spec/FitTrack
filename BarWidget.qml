@@ -41,7 +41,15 @@ BarWidget {
     if (panelLoader.item && panelLoader.item.closeForPopoutSwitch) panelLoader.item.closeForPopoutSwitch()
   }
 
-  implicitWidth: button.implicitWidth
+  // Vertical bars (left/right) are only barSize wide, too narrow for the kcal
+  // figure beside the dumbbell, so they get the compact icon-only form the
+  // built-in text widgets use; the tooltip still carries the number. The
+  // slot spans the bar's cross axis so the click target fills it, and the
+  // widget is a fixed-size icon either way, so fixedEdge needs no anchoring.
+  readonly property bool showLabel: !root.vertical
+  readonly property string barLabelText: root.showLabel && panelLoader.item ? panelLoader.item.barLabel : ""
+
+  implicitWidth: root.vertical ? Math.max(button.implicitWidth, root.barSize) : button.implicitWidth
   implicitHeight: button.implicitHeight
 
   onBarChanged: injectPanel()
@@ -76,7 +84,7 @@ BarWidget {
     bar: root.bar
     // md-dumbbell (U+F01E6)
     text: "󰇦"
-    labelText: panelLoader.item ? panelLoader.item.barLabel : ""
+    labelText: root.barLabelText
     slotSize: Style.bar.statusSlot
     tooltipText: panelLoader.item ? panelLoader.item.tooltipText : ""
     // Faza 6: two alert states. 90–100 % of the goal warns, only crossing it

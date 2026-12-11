@@ -5,7 +5,7 @@ weekly summary, a kcal trend and day streaks. Runs on Omarchy (Quickshell, Qt
 Quick). The interface follows the shell's language — `pl` and `en` catalogs
 live in `i18n/`.
 
-Version: 1.2.0 (data schema **v3** — `days` + `archive`).
+Version: 1.1.1 (data schema **v3** — `days` + `archive`).
 
 ## Installation
 
