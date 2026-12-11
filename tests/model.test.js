@@ -17,8 +17,13 @@ const names = [
   "normalizeTime", "nextTimeFor", "maxTimeOf",
   "frequentMeals", "daysBehind", "clampDayOffset", "DAY_NAV_MAX_OFFSET",
   "dayAt", "dayKey", "shiftKey", "LIMITS", "BURN_KCAL_PER_MIN", "SCHEMA_VERSION",
-  "defaultGoals", "validateImport", "dayCount", "archiveCount", "clearArchive",
+  "defaultGoals", "validateImport", "dayCount", "archiveCount", "clearArchive", "matchesSnapshot",
   "WINDOW_DAYS",
+  "defaultSettings", "withSettings", "goalsFor", "waterReminderDecision", "waterExpected",
+  "searchFoods", "findFood", "mealFromFood", "withFood", "withoutFood", "builtinFoods",
+  "makeLift", "withLift", "withoutLift", "withLiftRestored", "liftHistory", "liftExercises",
+  "isLiftPR", "estimate1RM", "nextLiftSuggestion", "e1rmSeries",
+  "weightAverages", "weeklySummary", "summaryDue", "hasEntries",
 ];
 const mod = new Function(src + "\n;return {" + names.join(",") + "};")();
 for (const n of names) {
@@ -299,6 +304,165 @@ ok("import keeps archived days", (() => {
   const n = M.validateImport(M.serialize(kept));
   return n && M.dayCount(n) === 2 && M.archiveCount(n) === 1;
 })());
+
+console.log("purge snapshot gate:");
+// The gate compares datasets byte for byte, so parse must be idempotent and
+// the key order stable — otherwise a legit purge would be aborted as stale.
+const gateData = M.parseData(JSON.stringify({
+  version: 3, rev: 7, goals: { kcal: 2500 },
+  days: { [fresh]: { meals: [{ kcal: 500, time: "08:00" }] } },
+  archive: { [past]: { meals: [{ kcal: 300, time: "18:00" }] } }
+}));
+ok("parse is idempotent, so a round trip never looks stale",
+  M.serialize(M.parseData(M.serialize(gateData))) === M.serialize(gateData));
+ok("rev travels through parse", M.parseData(JSON.stringify({ version: 3, rev: 7 })).rev === 7);
+ok("rev travels through clone", M.clearArchive(gateData).rev === 7);
+const gateSnapshot = M.serialize(gateData);
+ok("identical dataset matches the snapshot", M.matchesSnapshot(gateData, gateSnapshot));
+ok("an empty or missing snapshot never matches",
+  !M.matchesSnapshot(gateData, "") && !M.matchesSnapshot(gateData, null));
+// The race the gate exists for: a day lands in the archive while the copy is
+// on its way to disk (watcher reload of a hand edit), so the live dataset is
+// no longer the one that was backed up — the purge must abort.
+const raced = M.parseData(JSON.stringify({
+  version: 3, rev: 7, goals: { kcal: 2500 },
+  days: { [fresh]: { meals: [{ kcal: 500, time: "08:00" }] } },
+  archive: { [past]: { meals: [{ kcal: 300, time: "18:00" }] },
+    [M.shiftKey(past, -1)]: { meals: [{ kcal: 100, time: "12:00" }] } }
+}));
+ok("a day added to the archive after the snapshot breaks the match",
+  !M.matchesSnapshot(raced, gateSnapshot));
+// A bumped revision alone breaks the match too: rev is part of the serialized bytes.
+const bumped = JSON.parse(gateSnapshot);
+bumped.rev = 8;
+ok("a bumped revision breaks the match", !M.matchesSnapshot(bumped, gateSnapshot));
+ok("the purge keeps rev and goals", (() => {
+  const p = M.clearArchive(gateData);
+  return p.rev === 7 && p.goals.kcal === 2500 && M.archiveCount(p) === 0;
+})());
+
+
+// ---------------------------------------------------------------- schema v4
+
+console.log("schema v4 (settings, foods, lifts, waterAt):");
+const v3File = JSON.stringify({ version: 3, rev: 4, goals: { kcal: 3000, water: 2500 },
+  days: { "2026-12-06": { meals: [], workouts: [], water: 500, weight: null } }, archive: {} });
+const v4 = M.parseData(v3File);
+ok("v3 reads as v4", v4.version === 4 && M.SCHEMA_VERSION === 4);
+ok("settings get defaults", JSON.stringify(v4.settings) === JSON.stringify(M.defaultSettings()), v4.settings);
+ok("foods start empty", Array.isArray(v4.foods) && v4.foods.length === 0);
+ok("day gets lifts + waterAt", Array.isArray(v4.days["2026-12-06"].lifts) && v4.days["2026-12-06"].waterAt === "");
+ok("training bonus defaults to 0", v4.goals.trainingKcal === 0 && v4.goals.trainingCarbs === 0);
+ok("key order: version, rev, goals, settings, foods, days, archive",
+   Object.keys(M.parseData(v3File)).join() === "version,rev,goals,settings,foods,days,archive", Object.keys(v4));
+ok("parse → serialize → parse is stable", M.serialize(M.parseData(M.serialize(v4))) === M.serialize(v4));
+const badSettings = M.parseData(JSON.stringify({ settings: { waterEvery: 1, waterFrom: 22, waterTo: 8,
+  waterReminder: "yes", summarySent: "<b>" } })).settings;
+ok("waterEvery clamps to the minimum", badSettings.waterEvery === M.LIMITS.waterEveryMin, badSettings);
+ok("inverted window falls back to default", badSettings.waterFrom === 9 && badSettings.waterTo === 21, badSettings);
+ok("non-boolean switch reads as off", badSettings.waterReminder === false);
+ok("garbage summarySent dropped", badSettings.summarySent === "");
+const hostile = M.parseData(JSON.stringify({ foods: [{ name: "<img src=x>", kcal: 99999 }, { name: "" , kcal: 10 },
+  { name: "Ryż", kcal: 350 }, { name: "ryż", kcal: 1 }, "junk"],
+  days: { "2026-12-06": { lifts: [{ exercise: "Squat", weight: -5, reps: 5 }, { exercise: "", weight: 100, reps: 5 },
+    { exercise: "Squat", weight: "100,5", reps: 999, sets: 0 }] } } }));
+ok("food kcal clamped", hostile.foods[0].kcal === M.LIMITS.foodKcalMax, hostile.foods);
+ok("nameless food dropped, duplicate name dropped", hostile.foods.length === 2, hostile.foods.map(f => f.name));
+ok("bad lifts dropped", hostile.days["2026-12-06"].lifts.length === 1, hostile.days["2026-12-06"].lifts);
+ok("lift comma weight + clamps", hostile.days["2026-12-06"].lifts[0].weight === 100.5
+   && hostile.days["2026-12-06"].lifts[0].reps === M.LIMITS.repsMax && hostile.days["2026-12-06"].lifts[0].sets === 1,
+   hostile.days["2026-12-06"].lifts[0]);
+
+console.log("water reminder decision:");
+function wData(water, waterAt, settings) {
+  return M.parseData(JSON.stringify({ goals: { water: 2400 }, settings: settings || {},
+    days: { [M.dayKey(new Date(2026, 11, 11))]: { water: water, waterAt: waterAt || "" } } }));
+}
+const at = (h, m) => new Date(2026, 11, 11, h, m || 0);
+ok("behind at 15:00 → remind", M.waterReminderDecision(wData(0), at(15), 0, "").remind);
+ok("expected is linear over the window", M.waterExpected(2400, M.defaultSettings(), 15 * 60) === 1200);
+ok("before window → quiet", M.waterReminderDecision(wData(0), at(8, 30), 0, "").reason === "outside-hours");
+ok("after window → quiet", M.waterReminderDecision(wData(0), at(21, 5), 0, "").reason === "outside-hours");
+ok("goal met → quiet", M.waterReminderDecision(wData(2400), at(15), 0, "").reason === "goal-met");
+ok("on pace → quiet", M.waterReminderDecision(wData(1100), at(15), 0, "").reason === "on-pace");
+ok("sent 30 min ago → quiet", M.waterReminderDecision(wData(0), at(15), at(14, 30).getTime(), "").reason === "too-soon");
+ok("sent 60 min ago → remind", M.waterReminderDecision(wData(0), at(15), at(14, 0).getTime(), "").remind);
+ok("custom interval honoured", M.waterReminderDecision(wData(0, "", { waterEvery: 120 }), at(15), at(14, 0).getTime(), "").reason === "too-soon");
+ok("drank 20 min ago → quiet", M.waterReminderDecision(wData(250, "14:40"), at(15), 0, "").reason === "just-drank");
+ok("drank 50 min ago → remind", M.waterReminderDecision(wData(250, "14:10"), at(15), 0, "").remind);
+ok("muted today → quiet", M.waterReminderDecision(wData(0), at(15), 0, M.dayKey(at(15))).reason === "muted");
+ok("switched off → quiet", M.waterReminderDecision(wData(0, "", { waterReminder: false }), at(15), 0, "").reason === "off");
+ok("no goal → quiet", M.waterReminderDecision(M.parseData(JSON.stringify({ goals: { water: 0 } })), at(15), 0, "").reason === "no-goal");
+const wd = M.withWater(M.emptyData(), "2026-12-11", 500, "10:15");
+ok("withWater stamps waterAt on increase", wd.days["2026-12-11"].waterAt === "10:15");
+ok("withWater keeps stamp on decrease", M.withWater(wd, "2026-12-11", 250, "11:00").days["2026-12-11"].waterAt === "10:15");
+
+console.log("training-day goals:");
+const tg = Object.assign(M.defaultGoals(), { kcal: 2800, carbs: 300, trainingKcal: 300, trainingCarbs: 50 });
+ok("rest day keeps base", M.goalsFor(tg, { meals: [], workouts: [], lifts: [] }).kcal === 2800);
+const tday = M.goalsFor(tg, { workouts: [{ minutes: 60 }], lifts: [] });
+ok("training day adds bonus", tday.kcal === 3100 && tday.carbs === 350 && tday.training === true, tday);
+ok("a lift alone makes a training day", M.goalsFor(tg, { workouts: [], lifts: [{}] }).kcal === 3100);
+ok("goalsFor does not mutate", tg.kcal === 2800);
+
+console.log("foods:");
+let fd = M.emptyData();
+ok("builtins are searchable", M.searchFoods(fd, "ryz").length >= 2, M.searchFoods(fd, "ryz").map(f => f.name));
+ok("one letter does not search", M.searchFoods(fd, "r").length === 0);
+fd = M.withFood(fd, { name: "Ryż jaśminowy", kcal: 355, protein: 7, carbs: 79, fat: 0.5 });
+ok("user food first", M.searchFoods(fd, "ryz")[0].name === "Ryż jaśminowy");
+fd = M.withFood(fd, { name: "ryż JAŚMINOWY", kcal: 360 });
+ok("same name updates instead of duplicating", fd.foods.length === 1 && fd.foods[0].kcal === 360, fd.foods);
+ok("findFood folds diacritics", M.findFood(fd, "RYZ JASMINOWY") !== null);
+const pm = M.mealFromFood(M.findFood(fd, "pierś z kurczaka"), "150", "12:00");
+ok("portion scales macros", pm.kcal === 165 && pm.protein === 35 && pm.name === "Pierś z kurczaka 150 g", pm);
+ok("no grams → null", M.mealFromFood(M.findFood(fd, "pierś z kurczaka"), "", "12:00") === null);
+ok("withoutFood removes", M.withoutFood(fd, fd.foods[0].id).foods.length === 0);
+ok("invalid food is a no-op", M.withFood(fd, { name: "" , kcal: 5 }) === fd);
+
+console.log("lifts:");
+let ld = M.emptyData();
+ld = M.withLift(ld, "2026-12-08", M.makeLift("Przysiad", "100", "5", "3", "18:00"));
+ld = M.withLift(ld, "2026-12-10", M.makeLift("przysiad", "100", "8", "3", "18:00"));
+ok("history matches case-insensitively", M.liftHistory(ld, "PRZYSIAD").length === 2);
+let ld2;
+ok("lift day counts for streaks", M.hasEntries(ld, "2026-12-08"));
+ok("Epley 100×5 ≈ 116.7", M.estimate1RM(100, 5) === 116.7);
+ok("1 rep is the max", M.estimate1RM(140, 1) === 140);
+const last = ld.days["2026-12-10"].lifts[0];
+ok("more reps at same load is a PR", M.isLiftPR(ld, last));
+ok("an entry below a later best is not a PR", !M.isLiftPR(ld, ld.days["2026-12-08"].lifts[0]));
+ok("the very first entry is not a PR", !M.isLiftPR(ld2 = M.withLift(M.emptyData(), "2026-12-01", M.makeLift("Solo", "50", "5", "", "")), ld2.days["2026-12-01"].lifts[0]));
+const sug = M.nextLiftSuggestion(ld, "Przysiad");
+ok("top of range → add weight", sug.increase && sug.weight === 105 && sug.reps === 5, sug);
+ld2 = M.withLift(M.emptyData(), "2026-12-10", M.makeLift("Wyciskanie", "60", "6", "", ""));
+const sug2 = M.nextLiftSuggestion(ld2, "Wyciskanie");
+ok("mid range → one more rep", !sug2.increase && sug2.weight === 60 && sug2.reps === 7 && sug2.sets === 1, sug2);
+ok("no history → null", M.nextLiftSuggestion(ld2, "Martwy") === null);
+ok("exercise list newest first", M.liftExercises(M.withLift(ld, "2026-12-11", M.makeLift("Martwy", "140", "3", "1", "")))[0] === "Martwy");
+ok("series: best per day", M.e1rmSeries(ld, "przysiad").length === 2);
+const lid = ld.days["2026-12-08"].lifts[0].id;
+const lr = M.withoutLift(ld, "2026-12-08", lid);
+ok("withoutLift removes", lr.days["2026-12-08"].lifts.length === 0);
+ok("restore puts it back", M.withLiftRestored(lr, "2026-12-08", ld.days["2026-12-08"].lifts[0], 0).days["2026-12-08"].lifts[0].id === lid);
+ok("makeLift without exercise → null", M.makeLift("", "100", "5", "3", "") === null);
+ok("makeLift without reps → null", M.makeLift("Squat", "100", "", "3", "") === null);
+
+console.log("weight averages + weekly summary:");
+let wa = M.emptyData();
+wa = M.withWeight(wa, "2026-12-05", 80);
+wa = M.withWeight(wa, "2026-12-07", 82);
+const avgs = M.weightAverages(wa, "2026-12-11", 7);
+ok("seven points", avgs.length === 7);
+ok("average spans gaps", avgs[6].avg === 81, avgs);
+ok("empty window → null", M.weightAverages(M.emptyData(), "2026-12-11", 7)[0].avg === null);
+const sm = M.weeklySummary(M.withMeal(wa, "2026-12-10", M.makeMeal("x", "2000", "150", "", "", "")), "2026-12-11");
+ok("summary averages food days only", sm.foodDays === 1 && sm.avgKcal === 2000 && sm.avgProtein === 150, sm);
+const sunday = new Date(2026, 11, 13, 19, 30);
+ok("summary due Sunday 19:30", M.summaryDue(M.emptyData(), sunday));
+ok("not due Sunday 18:00", !M.summaryDue(M.emptyData(), new Date(2026, 11, 13, 18, 0)));
+ok("not due Saturday", !M.summaryDue(M.emptyData(), new Date(2026, 11, 12, 20, 0)));
+ok("not twice", !M.summaryDue(M.withSettings(M.emptyData(), Object.assign(M.defaultSettings(), { summarySent: "2026-12-13" })), sunday));
 
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
