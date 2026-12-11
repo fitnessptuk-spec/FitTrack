@@ -501,3 +501,41 @@ czyli reload przeładowuje cały panel) po każdej zmianie pliku tylko
 `Local plugin changed`, żadnego `ERROR`; symulacja na kopii prawdziwego
 `data.json` z doklejoną kartą sprzed 400 i 250 dni: 3 dni w oknie + 2 w
 archiwum, po `withWater` + zapisie + odczycie nadal 3 + 2, w pliku `version: 3`.
+
+
+## §8 — v1.2 (2026-12-11): modernizacja + nowe funkcje
+
+Zgłoszenie: „unowocześnić, więcej funkcji, zmienić częstotliwość powiadomień o
+wodzie". Przyczyna nękania: timer `fittrack-water-reminder.timer` miał
+`OnCalendar=*-*-* 10..19:*:00` = **co minutę** (`systemd-analyze calendar`
+potwierdził 12:06, 12:07, 12:08…), a nie co godzinę jak w komentarzu.
+
+- **Przypomnienia w pluginie** zamiast systemd (timer wyłączony
+  `systemctl --user disable --now`; unit i `~/.local/bin/fittrack-water-reminder`
+  zostały na dysku, do usunięcia ręcznie). Decyzja czysta w
+  `Model.waterReminderDecision` (okno godzin, interwał, tempo, 45 min ciszy po
+  piciu, „nie dziś"), panel tylko odpytuje co minutę. Wysyła wyłącznie kopia
+  panelu będąca liderem IPC (`ShellIpc.enabled`) — każdy monitor ma własną
+  kopię. Gratulacje celów też tylko lider; pierwszy odczyt po starcie je
+  „cicho odhacza", więc restart nie powtarza.
+- **IPC** (własny `ShellIpc`, `manageIpc: false`): open/close/show/hide/toggle,
+  `showView`, `addWater`, `muteWater`, `checkReminders`.
+- **Schemat v4**: `settings`, `foods` (na 100 g), `day.lifts`, `day.waterAt`,
+  `goals.trainingKcal/trainingCarbs`. Kolejność kluczy (kontrakt snapshotu
+  purge'a): version, rev, goals, settings, foods, days, archive.
+- **Produkty**: `BUILTIN_FOODS` + biblioteka użytkownika, wyszukiwanie bez
+  polskich znaków (`foldText`), `mealFromFood` zaokrągla raz na wyniku.
+- **Siła**: `LiftsCard.qml`, Epley e1RM, PR liczony „w chwili wpisu"
+  (`dataBefore`), podwójna progresja 5–8.
+- **Waga**: `weightAverages` (średnia krocząca 7 dni) w `WeightChart`.
+- **Podsumowanie tygodnia**: niedziela ≥19:00, `settings.summarySent`.
+- Poprawki przy okazji: glify powiadomień `"\U000F…"` → `"\u{F…}"` (QML JS nie
+  zna `\U`, w powiadomieniu wychodził tekst „0F058C"); `GoalsBlock` przyjmuje
+  `rows`/`values` (te same suwaki dla przypomnień).
+- Pułapki z wdrożenia: właściwość `data` w komponencie nadpisuje listę dzieci
+  `Item` (karta renderowała się pusta); `strings: strings` w elemencie wiąże
+  się do własnej właściwości (stąd `root.translations`); hot-reload shella
+  potrafi nie złapać zmian — `omarchy-restart-shell` pomaga.
+- Testy: 116 → 184 (`node tests/model.test.js`).
+- **Nie zrobione**: pełne rozbicie `Panel.qml` (nowe funkcje są w osobnych
+  komponentach, stary kod został), pierścień kcal (świadomie odpuszczony w §3).

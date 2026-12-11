@@ -11,6 +11,11 @@ Panel {
   id: root
   moduleName: "snax2.fittrack"
   ipcTarget: "snax2.fittrack"
+  // v4: this panel owns its IPC handler (open/close plus the water actions the
+  // reminder's buttons call), and the handler doubles as the "one copy per
+  // shell" token: every monitor builds its own panel, only the copy whose
+  // handler is enabled sends notifications.
+  manageIpc: false
 
   // Set by BarWidget.injectPanel so the panel anchors under its bar pill.
   property var anchorItem: null
@@ -21,6 +26,9 @@ Panel {
     id: strings
     directory: Qt.resolvedUrl("i18n")
   }
+  // Handed to child cards that take a `strings` property: inside such a card
+  // the bare name `strings` would resolve to the card's own (null) property.
+  readonly property var translations: strings
 
 
 
@@ -35,7 +43,10 @@ Panel {
     interval: 60000
     running: true
     repeat: true
-    onTriggered: root.now = new Date()
+    onTriggered: {
+      root.now = new Date()
+      root.tickReminders()
+    }
   }
 
   property var fitData: Model.emptyData()
@@ -60,6 +71,11 @@ Panel {
   readonly property string selectedKey: Model.shiftKey(root.todayKey, -root.dayOffset)
   readonly property var selectedDay: Model.dayAt(root.fitData, root.selectedKey)
   readonly property var selectedTotals: Model.dayTotals(root.selectedDay, root.fitData.goals.burnPerMin)
+  // v4: the goals that apply to a day — base goals plus the training-day
+  // bonus when that day has a workout or a lift. Everything that judges a day
+  // reads these; the Cele sliders keep editing the base in fitData.goals.
+  readonly property var todayGoals: Model.goalsFor(root.fitData.goals, root.todayDay)
+  readonly property var selectedGoals: Model.goalsFor(root.fitData.goals, root.selectedDay)
 
   // Body-weight goal: 0 means unset, so every read of it is a comparison
   // against nothing rather than against 0 kg.
@@ -184,16 +200,16 @@ Panel {
   readonly property string barLabel: root.fmt(root.todayTotals.kcal)
   // The bar answers "how is today going" in net terms too: a training day
   // burns part of what was eaten, and that is the balance the goal is about.
-  readonly property bool overGoal: root.fitData.goals.kcal > 0 && root.todayTotals.net > root.fitData.goals.kcal
+  readonly property bool overGoal: root.todayGoals.kcal > 0 && root.todayTotals.net > root.todayGoals.kcal
   // Faza 6: the bar's pre-over state — the same 90 % threshold the hero's
   // progress bar uses (line with kcalFraction), keyed to today like the rest
   // of the pill, and read in net terms so a training day approaching its
   // balance lights up too.
-  readonly property bool nearGoal: root.fitData.goals.kcal > 0 && !root.overGoal
-    && root.todayTotals.net >= 0.9 * root.fitData.goals.kcal
+  readonly property bool nearGoal: root.todayGoals.kcal > 0 && !root.overGoal
+    && root.todayTotals.net >= 0.9 * root.todayGoals.kcal
 
   readonly property string tooltipText: {
-    var goal = root.fitData.goals.kcal
+    var goal = root.todayGoals.kcal
     var consumed = root.todayTotals.net
     if (goal <= 0) return strings.t("logged").arg(root.fmt(root.todayTotals.kcal))
     if (consumed > goal) return strings.t("over").arg(root.fmt(consumed - goal))
@@ -216,11 +232,11 @@ Panel {
   // overGoal, tooltipText) keeps describing today.
   // The bar and the hero speak net (zjedzone − spalone); a net below zero just
   // leaves the bar empty instead of reading backwards.
-  readonly property real kcalFraction: root.fitData.goals.kcal > 0
-    ? Math.max(0, Math.min(root.selectedTotals.net / root.fitData.goals.kcal, 1)) : 0
+  readonly property real kcalFraction: root.selectedGoals.kcal > 0
+    ? Math.max(0, Math.min(root.selectedTotals.net / root.selectedGoals.kcal, 1)) : 0
 
-  readonly property bool selectedOverGoal: root.fitData.goals.kcal > 0
-    && root.selectedTotals.net > root.fitData.goals.kcal
+  readonly property bool selectedOverGoal: root.selectedGoals.kcal > 0
+    && root.selectedTotals.net > root.selectedGoals.kcal
 
   // Hero headline (plan §3.2.1): the big number is what is still left to eat;
   // the chip in the hero's trailing slot flips it to what has been eaten. Past
@@ -230,9 +246,9 @@ Panel {
   // headline is not.
   property string heroMetric: "left"
 
-  readonly property bool heroHasGoal: root.fitData.goals.kcal > 0
+  readonly property bool heroHasGoal: root.selectedGoals.kcal > 0
   // kcal still available on the selected day, after the training burn.
-  readonly property int kcalLeft: root.fitData.goals.kcal - root.selectedTotals.net
+  readonly property int kcalLeft: root.selectedGoals.kcal - root.selectedTotals.net
 
   readonly property string heroTitle: {
     var unit = " " + strings.t("kcalUnit")
@@ -277,14 +293,20 @@ Panel {
 
   // The date — and the arrows that change it — live in the day row under the
   // hero, so the hero's small line carries only the goal.
-  readonly property string heroMeta: root.fitData.goals.kcal > 0
-    ? strings.t("hero.goal").arg(root.fmt(root.fitData.goals.kcal))
-    : ""
+  // On a training day with a bonus the goal line says so: "cel 3100 kcal ·
+  // dzień treningowy", so a goal that moved by itself is never a mystery.
+  readonly property string heroMeta: {
+    if (root.selectedGoals.kcal <= 0) return ""
+    var goal = strings.t("hero.goal").arg(root.fmt(root.selectedGoals.kcal))
+    if (root.selectedGoals.training && (root.fitData.goals.trainingKcal > 0 || root.fitData.goals.trainingCarbs > 0))
+      return goal + "  ·  " + strings.t("hero.trainingDay")
+    return goal
+  }
 
   readonly property var macroRows: [
-    { label: strings.t("macro.protein"), value: root.selectedTotals.protein, goal: root.fitData.goals.protein },
-    { label: strings.t("macro.carbs"), value: root.selectedTotals.carbs, goal: root.fitData.goals.carbs },
-    { label: strings.t("macro.fat"), value: root.selectedTotals.fat, goal: root.fitData.goals.fat }
+    { label: strings.t("macro.protein"), value: root.selectedTotals.protein, goal: root.selectedGoals.protein },
+    { label: strings.t("macro.carbs"), value: root.selectedTotals.carbs, goal: root.selectedGoals.carbs },
+    { label: strings.t("macro.fat"), value: root.selectedTotals.fat, goal: root.selectedGoals.fat }
   ]
 
   // This week's workouts, newest day first, flattened for one list.
@@ -334,14 +356,119 @@ Panel {
     var locale = Qt.locale(Commons.I18n.formatLocale)
     var out = []
     var weights = Model.weekWeights(root.fitData, root.todayKey)
+    var averages = Model.weightAverages(root.fitData, root.todayKey, 7)
     for (var i = 0; i < weights.length; i++) {
       var date = Model.parseDayKey(weights[i].key)
       out.push({
         weight: weights[i].weight,
+        avg: averages[i].avg,
         dayLabel: date ? locale.standaloneDayName(date.getDay(), Locale.ShortFormat) : ""
       })
     }
     return out
+  }
+
+  // ---- v4: lifts ----
+  // This week's lifts, newest first, each marked when it beat every earlier
+  // entry of its exercise (a PR at the time it was logged).
+  readonly property var weekLifts: {
+    var out = []
+    var locale = Qt.locale(Commons.I18n.formatLocale)
+    for (var i = root.week.days.length - 1; i >= 0; i--) {
+      var key = root.week.days[i].key
+      var day = Model.dayAt(root.fitData, key)
+      var date = Model.parseDayKey(key)
+      var dayLabel = date ? locale.standaloneDayName(date.getDay(), Locale.ShortFormat) : ""
+      var lifts = day.lifts || []
+      for (var j = lifts.length - 1; j >= 0; j--) {
+        out.push({ dayKey: key, dayLabel: dayLabel, id: lifts[j].id, exercise: lifts[j].exercise,
+          weight: lifts[j].weight, reps: lifts[j].reps, sets: lifts[j].sets,
+          pr: Model.isLiftPR(Model.dataBefore(root.fitData, key, lifts[j].id), lifts[j]) })
+      }
+    }
+    return out
+  }
+
+  property bool liftError: false
+  Timer { id: liftErrorTimer; interval: 2600; onTriggered: root.liftError = false }
+
+  function addLift(exercise, weight, reps, sets) {
+    var lift = Model.makeLift(exercise, weight, reps, sets,
+      Model.nextTimeFor(root.fitData, root.selectedKey, root.nowTime()))
+    if (!lift) {
+      root.liftError = true
+      liftErrorTimer.restart()
+      return
+    }
+    var next = Model.withLift(root.fitData, root.selectedKey, lift)
+    commit(next)
+    var content = panel.loadedContent
+    if (content && content.liftsCard) content.liftsCard.clearNumbers()
+    if (Model.isLiftPR(next, lift) && root.isLeader)
+      root.notify(strings.t("notify.pr.title"),
+        strings.t("notify.pr.body").arg(lift.exercise)
+          .arg(Commons.I18n.formatNumber(lift.weight, lift.weight % 1 === 0 ? 0 : 1))
+          .arg(root.fmt(lift.reps))
+          .arg(Commons.I18n.formatNumber(Model.estimate1RM(lift.weight, lift.reps), 1)))
+  }
+
+  function removeLift(dayKey, entryId) {
+    var day = Model.dayAt(root.fitData, dayKey)
+    var index = entryIndex(day.lifts || [], entryId)
+    if (index < 0) return
+    root.lastRemoved = { kind: "lifts", dayKey: dayKey, entry: day.lifts[index], index: index }
+    undoTimer.restart()
+    commit(Model.withoutLift(root.fitData, dayKey, entryId))
+  }
+  readonly property bool canUndoLifts: root.lastRemoved !== null && root.lastRemoved.kind === "lifts"
+
+  // ---- v4: food library + meal-form search ----
+  property bool foodError: false
+  Timer { id: foodErrorTimer; interval: 2600; onTriggered: root.foodError = false }
+
+  function saveFood(values) {
+    var next = Model.withFood(root.fitData, values)
+    if (next === root.fitData) {
+      root.foodError = true
+      foodErrorTimer.restart()
+      return
+    }
+    commit(next)
+    var content = panel.loadedContent
+    if (content && content.foodsCard) content.foodsCard.clear()
+  }
+
+  function removeFood(foodId) {
+    commit(Model.withoutFood(root.fitData, foodId))
+  }
+
+  // What the meal name field holds, and the food picked from the suggestions.
+  // A picked food swaps the kcal/macro fields for one grams field.
+  property string mealQuery: ""
+  property var pickedFood: null
+  property string mealGrams: ""
+  readonly property var foodMatches: root.pickedFood !== null ? []
+    : Model.searchFoods(root.fitData, root.mealQuery, 5)
+  readonly property var pickedPreview: root.pickedFood !== null
+    ? Model.mealFromFood(root.pickedFood, root.mealGrams, "") : null
+
+  function pickFood(food) {
+    var content = panel.loadedContent
+    if (!content || !food) return
+    root.pickedFood = food
+    content.mealNameField.text = food.name
+    root.mealQuery = food.name
+    Qt.callLater(function() {
+      content.mealGramsField.forceActiveFocus()
+      content.mealGramsField.selectAll()
+    })
+  }
+
+  function clearPickedFood() {
+    root.pickedFood = null
+    root.mealGrams = ""
+    var content = panel.loadedContent
+    if (content) content.mealGramsField.text = ""
   }
 
   function nowTime() {
@@ -403,7 +530,7 @@ Panel {
   function removedLabel() {
     var rec = root.lastRemoved
     if (!rec || !rec.entry) return ""
-    var name = String(rec.entry.name || "")
+    var name = String(rec.entry.name || rec.entry.exercise || "")
     if (name !== "") return name
     return strings.t(rec.kind === "meals" ? "meal.namePlaceholder" : "workout.namePlaceholder")
   }
@@ -426,7 +553,15 @@ Panel {
     watchChanges: true
     atomicWrites: true
     printErrors: false
-    onLoaded: { root.fitData = Model.parseData(text()); root.refreshMtime() }
+    onLoaded: {
+      root.fitData = Model.parseData(text())
+      root.refreshMtime()
+      // The leader hears writes made by another monitor's copy through the
+      // watcher. The very first load only records what is already reached, so
+      // a shell restart does not congratulate again.
+      root.checkMilestones(root.fitData, !root.firstLoadDone)
+      root.firstLoadDone = true
+    }
     onLoadFailed: root.fitData = Model.emptyData()
     onFileChanged: reload()
   }
@@ -741,6 +876,99 @@ Panel {
     archiveDumpFile.setText(root.pendingSnapshotText)
   }
 
+
+  // ---- v4: IPC ----
+  // omarchy-shell snax2.fittrack addWater 250 · muteWater · open
+  ShellIpc {
+    id: ipc
+    target: "snax2.fittrack"
+
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function show(): void { root.open() }
+    function hide(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    // Open straight on a page: today | week | goals (bindable to a hotkey).
+    function showView(name: string): void {
+      if (root.segmentValues.indexOf(name) < 0) return
+      root.view = name
+      root.open()
+    }
+    function addWater(ml: string): void { root.addWaterToday(Number(ml)) }
+    function muteWater(): void { root.mutedWaterDay = root.todayKey }
+    function checkReminders(): void { root.tickReminders(true) }
+  }
+
+  // Only the copy that answers IPC is the one speaking; the others stay quiet.
+  readonly property bool isLeader: ipc.enabled
+
+  // ---- v4: water reminder ----
+  // Decided by Model.waterReminderDecision every minute: inside the window,
+  // below the goal, behind the even pace, not right after a drink, and at most
+  // once per `waterEvery` minutes. The clock starts at shell start, so a
+  // restart does not fire a reminder straight away.
+  property real lastWaterReminderMs: Date.now()
+  property string mutedWaterDay: ""
+
+  function addWaterToday(ml) {
+    var delta = Math.round(Number(ml) || 0)
+    if (delta <= 0 || delta > 2000) return
+    var current = root.todayDay.water || 0
+    var next = Math.min(current + delta, Model.LIMITS.waterMax)
+    if (next === current) return
+    commit(Model.withWater(root.fitData, root.todayKey, next, root.nowTime()))
+  }
+
+  function tickReminders(force) {
+    if (!root.isLeader) return
+    var now = new Date()
+    var decision = Model.waterReminderDecision(root.fitData, now,
+      force === true ? 0 : root.lastWaterReminderMs, root.mutedWaterDay)
+    if (decision.remind) {
+      root.lastWaterReminderMs = now.getTime()
+      root.sendWaterReminder(decision)
+    }
+    if (Model.summaryDue(root.fitData, now)) root.sendWeeklySummary(now)
+  }
+
+  function sendWaterReminder(d) {
+    var step = Model.LIMITS.waterStep
+    // md-water (U+F058C). Clicking the card opens the panel; the two buttons
+    // log a glass or mute the rest of the day. All words are our own literals.
+    Util.execArgv(["omarchy-notification-send", "-g", "\u{F058C}",
+      strings.t("remind.water.title"),
+      strings.t("remind.water.body").arg(root.fmt(d.water)).arg(root.fmt(d.goal)).arg(root.fmt(d.behind)),
+      "--action", strings.t("remind.water.open"), "omarchy-shell", "-q", "snax2.fittrack", "open",
+      "--action", "+" + root.fmt(step) + " ml", "omarchy-shell", "-q", "snax2.fittrack", "addWater", String(step),
+      "--action", strings.t("remind.water.mute"), "omarchy-shell", "-q", "snax2.fittrack", "muteWater"])
+  }
+
+  // ---- v4: weekly summary (Sunday from 19:00, once) ----
+  function sendWeeklySummary(now) {
+    var sum = Model.weeklySummary(root.fitData, root.todayKey)
+    var lines = []
+    if (sum.foodDays > 0)
+      lines.push(strings.t("summary.food").arg(root.fmt(sum.avgKcal)).arg(root.fmt(sum.avgProtein))
+        .arg(root.fmt(sum.onTarget)).arg(root.fmt(sum.foodDays)))
+    lines.push(strings.tn("summary.training", sum.sessions).arg(root.fmt(sum.sessions)).arg(root.fmt(sum.lifts)))
+    if (sum.weightNow !== null)
+      lines.push(sum.weightDelta === null
+        ? strings.t("summary.weight").arg(root.fmt1(sum.weightNow))
+        : strings.t("summary.weightDelta").arg(root.fmt1(sum.weightNow))
+            .arg((sum.weightDelta > 0 ? "+" : "") + root.fmt1(sum.weightDelta)))
+    lines.push(strings.t("summary.water").arg(root.fmt(sum.waterDays)))
+    var settings = Object.assign({}, root.fitData.settings)
+    settings.summarySent = Model.dayKey(now)
+    commit(Model.withSettings(root.fitData, settings))
+    root.notify(strings.t("summary.title"), lines.join("\n"))
+  }
+
+  function setSetting(key, value) {
+    var settings = Object.assign({}, root.fitData.settings)
+    settings[key] = value
+    commit(Model.withSettings(root.fitData, settings))
+  }
+
   // One-shot congratulations. Keyed by day and fired from memory, so reaching
   // the goal once does not send a message on every later write that day; a
   // shell restart may repeat the greeting once, which is cheaper than storing
@@ -750,24 +978,28 @@ Panel {
 
   function notify(headline, body) {
     // md-dumbbell (U+F01E6) as the notification's glyph
-    Util.execArgv(["omarchy-notification-send", "-g", "\U000F01E6", headline, body])
+    Util.execArgv(["omarchy-notification-send", "-g", "\u{F01E6}", headline, body])
   }
 
-  function checkMilestones(data) {
+  property bool firstLoadDone: false
+
+  function checkMilestones(data, silent) {
+    if (!root.isLeader) return
     var key = root.todayKey
     if (data === null || data === undefined) return
     var day = Model.dayAt(data, key)
     var totals = Model.dayTotals(day, data.goals.burnPerMin)
-    if (data.goals.kcal > 0 && totals.net >= data.goals.kcal && root.notifiedKcalDay !== key) {
+    var dayGoals = Model.goalsFor(data.goals, day)
+    if (dayGoals.kcal > 0 && totals.net >= dayGoals.kcal && root.notifiedKcalDay !== key) {
       root.notifiedKcalDay = key
-      root.notify(strings.t("notify.kcal.title"),
+      if (silent !== true) root.notify(strings.t("notify.kcal.title"),
         strings.t("notify.kcal.body")
-          .arg(root.fmt(totals.kcal)).arg(root.fmt(totals.net)).arg(root.fmt(data.goals.kcal)))
+          .arg(root.fmt(totals.kcal)).arg(root.fmt(totals.net)).arg(root.fmt(dayGoals.kcal)))
     }
     var waterGoal = data.goals.water || 0
     if (waterGoal > 0 && (day.water || 0) >= waterGoal && root.notifiedWaterDay !== key) {
       root.notifiedWaterDay = key
-      root.notify(strings.t("notify.water.title"),
+      if (silent !== true) root.notify(strings.t("notify.water.title"),
         strings.t("notify.water.body").arg(root.fmt(day.water || 0)))
     }
   }
@@ -775,6 +1007,33 @@ Panel {
   function addMeal() {
     var content = panel.loadedContent
     if (!content) return
+    // v4: a picked product + grams is the whole meal.
+    if (root.pickedFood !== null) {
+      var portion = Model.mealFromFood(root.pickedFood, content.mealGramsField.text,
+        Model.nextTimeFor(root.fitData, root.selectedKey, root.nowTime()))
+      if (!portion) {
+        root.mealError = true
+        mealErrorTimer.restart()
+        content.mealGramsField.forceActiveFocus()
+        return
+      }
+      commit(Model.withMeal(root.fitData, root.selectedKey, portion))
+      root.clearPickedFood()
+      content.mealNameField.text = ""
+      root.mealQuery = ""
+      content.mealNameField.forceActiveFocus()
+      return
+    }
+    // A known product name with no numbers typed: pick it and ask for grams
+    // instead of complaining that there is nothing to save.
+    if (content.mealKcalField.text === "" && content.mealProteinField.text === ""
+        && content.mealCarbsField.text === "" && content.mealFatField.text === "") {
+      var known = Model.findFood(root.fitData, content.mealNameField.text)
+      if (known) {
+        root.pickFood(known)
+        return
+      }
+    }
     var meal = Model.makeMeal(
       content.mealNameField.text, content.mealKcalField.text,
       content.mealProteinField.text, content.mealCarbsField.text,
@@ -858,6 +1117,8 @@ Panel {
     root.lastRemoved = null
     if (rec.kind === "meals")
       commit(Model.withMealRestored(root.fitData, rec.dayKey, rec.entry, rec.index))
+    else if (rec.kind === "lifts")
+      commit(Model.withLiftRestored(root.fitData, rec.dayKey, rec.entry, rec.index))
     else
       commit(Model.withWorkoutRestored(root.fitData, rec.dayKey, rec.entry, rec.index))
   }
@@ -917,7 +1178,10 @@ Panel {
     var current = root.selectedDay.water || 0
     var next = Math.max(0, Math.min(current + delta, Model.LIMITS.waterMax))
     if (next === current) return
-    commit(Model.withWater(root.fitData, root.selectedKey, next))
+    // Only a drink logged on today stamps the time: back-dating yesterday's
+    // water says nothing about whether the user drank just now.
+    commit(Model.withWater(root.fitData, root.selectedKey, next,
+      root.selectedKey === root.todayKey ? root.nowTime() : ""))
   }
 
   function saveWeight() {
@@ -969,13 +1233,17 @@ Panel {
       property alias workoutNameField: workoutNameField
       property alias workoutMinutesField: workoutMinutesField
       property alias weightField: weightField
+      property alias mealGramsField: mealGramsField
+      property alias liftsCard: liftsCard
+      property alias foodsCard: foodsCard
 
       // Tab / Shift+Tab walk one form at a time. Qt's implicit focus chain
       // would wander out of the form into the rows and the segment chips, and
       // the panel's own Tab means "switch panel", so a form has to own its
       // cycle. Enter still adds the entry.
-      readonly property var mealFormFields: [mealNameField, mealKcalField, mealProteinField,
-        mealCarbsField, mealFatField]
+      readonly property var mealFormFields: root.pickedFood !== null
+        ? [mealNameField, mealGramsField]
+        : [mealNameField, mealKcalField, mealProteinField, mealCarbsField, mealFatField]
       readonly property var workoutFormFields: [workoutNameField, workoutMinutesField]
 
       function walkFields(fields, from, step) {
@@ -992,6 +1260,8 @@ Panel {
         || mealFatField.activeFocus || workoutNameField.activeFocus
         || workoutMinutesField.activeFocus || weightField.activeFocus
         || goalsBlock.anyFieldFocused
+        || mealGramsField.activeFocus || liftsCard.anyFieldFocused
+        || foodsCard.anyFieldFocused || remindersBlock.anyFieldFocused
         // The inline row editors hold fields the root cannot see by id, so
         // being in edit mode is enough to hand the keyboard over to them.
         || root.editingMealId !== "" || root.editingWorkoutId !== ""
@@ -1331,6 +1601,37 @@ Panel {
                 }
               }
 
+              // v4: product suggestions for what is being typed. A click (or
+              // Enter on an exact name) picks the product; the form then asks
+              // only for grams and shows what the portion adds up to.
+              Flow {
+                width: parent.width
+                spacing: Style.space(6)
+                visible: root.foodMatches.length > 0
+
+                Repeater {
+                  model: root.foodMatches
+
+                  Button {
+                    required property var modelData
+                    text: (modelData.name.length > 22 ? modelData.name.slice(0, 21) + "…" : modelData.name)
+                      + "  " + root.fmt(modelData.kcal)
+                    tooltipText: strings.t("food.pickTip")
+                      .arg(modelData.name).arg(root.fmt(modelData.kcal))
+                      .arg(Commons.I18n.formatNumber(modelData.protein, 1))
+                      .arg(Commons.I18n.formatNumber(modelData.carbs, 1))
+                      .arg(Commons.I18n.formatNumber(modelData.fat, 1))
+                    // md-star (U+F04CE) marks the user's own products
+                    iconText: modelData.builtin === true ? "" : "󰓎"
+                    foreground: Qt.darker(root.barForeground, 1.2)
+                    fontFamily: root.barFont
+                    fontSize: Style.font.caption
+                    bordered: true
+                    onClicked: root.pickFood(modelData)
+                  }
+                }
+              }
+
               // add-meal form
               RowLayout {
                 width: parent.width
@@ -1340,6 +1641,10 @@ Panel {
                   id: mealNameField
                   Layout.fillWidth: true
                   placeholderText: strings.t("meal.namePlaceholder")
+                  onTextChanged: {
+                    root.mealQuery = text
+                    if (root.pickedFood !== null && text !== root.pickedFood.name) root.clearPickedFood()
+                  }
                   foreground: root.barForeground
                   font.family: root.barFont
                   horizontalPadding: Style.space(8)
@@ -1354,6 +1659,7 @@ Panel {
                 }
                 TextField {
                   id: mealKcalField
+                  visible: root.pickedFood === null
                   Layout.preferredWidth: Style.space(62)
                   placeholderText: strings.t("meal.kcalPlaceholder")
                   foreground: root.barForeground
@@ -1372,6 +1678,7 @@ Panel {
                 }
                 TextField {
                   id: mealProteinField
+                  visible: root.pickedFood === null
                   Layout.preferredWidth: Style.space(44)
                   placeholderText: strings.t("meal.proteinPlaceholder")
                   foreground: root.barForeground
@@ -1390,6 +1697,7 @@ Panel {
                 }
                 TextField {
                   id: mealCarbsField
+                  visible: root.pickedFood === null
                   Layout.preferredWidth: Style.space(44)
                   placeholderText: strings.t("meal.carbsPlaceholder")
                   foreground: root.barForeground
@@ -1408,6 +1716,7 @@ Panel {
                 }
                 TextField {
                   id: mealFatField
+                  visible: root.pickedFood === null
                   Layout.preferredWidth: Style.space(44)
                   placeholderText: strings.t("meal.fatPlaceholder")
                   foreground: root.barForeground
@@ -1424,6 +1733,26 @@ Panel {
                     keyCatcher.forceActiveFocus()
                   }
                 }
+                TextField {
+                  id: mealGramsField
+                  visible: root.pickedFood !== null
+                  Layout.preferredWidth: Style.space(70)
+                  placeholderText: strings.t("food.grams")
+                  foreground: root.barForeground
+                  font.family: root.barFont
+                  horizontalPadding: Style.space(8)
+                  verticalPadding: Style.space(6)
+                  inputMethodHints: Qt.ImhDigitsOnly
+                  validator: IntValidator { bottom: 1; top: Model.LIMITS.gramsMax }
+                  onTextChanged: root.mealGrams = text
+                  Keys.onTabPressed: keyCatcher.walkFields(keyCatcher.mealFormFields, self, 1)
+                  Keys.onBacktabPressed: keyCatcher.walkFields(keyCatcher.mealFormFields, self, -1)
+                  Keys.onReturnPressed: root.addMeal()
+                  Keys.onEscapePressed: {
+                    root.clearPickedFood()
+                    mealNameField.forceActiveFocus()
+                  }
+                }
                 PanelActionButton {
                   // md-plus (U+F0415)
                   iconText: "󰐕"
@@ -1435,9 +1764,22 @@ Panel {
               }
 
               Text {
+                visible: root.pickedFood !== null
+                textFormat: Text.PlainText
+                text: root.pickedPreview !== null
+                  ? strings.t("food.preview").arg(root.fmt(root.pickedPreview.kcal))
+                      .arg(root.fmt(root.pickedPreview.protein)).arg(root.fmt(root.pickedPreview.carbs))
+                      .arg(root.fmt(root.pickedPreview.fat))
+                  : strings.t("food.per100").arg(root.fmt(root.pickedFood ? root.pickedFood.kcal : 0))
+                color: Commons.Color.accent
+                font.family: root.barFont
+                font.pixelSize: Style.font.caption
+              }
+
+              Text {
                 visible: root.mealError
                 textFormat: Text.PlainText
-                text: strings.t("meal.needData")
+                text: root.pickedFood !== null ? strings.t("food.needGrams") : strings.t("meal.needData")
                 color: Commons.Color.urgent
                 font.family: root.barFont
                 font.pixelSize: Style.font.caption
@@ -1683,6 +2025,52 @@ Panel {
               width: parent.width
               foreground: root.barForeground
 
+              LiftsCard {
+                id: liftsCard
+                width: parent.width
+                fitData: root.fitData
+                weekLifts: root.weekLifts
+                strings: root.translations
+                error: root.liftError
+                foreground: root.barForeground
+                fontFamily: root.barFont
+                onAdd: function(exercise, weight, reps, sets) { root.addLift(exercise, weight, reps, sets) }
+                onRemove: function(dayKey, id) { root.removeLift(dayKey, id) }
+              }
+
+              RowLayout {
+                width: parent.width
+                spacing: Style.space(6)
+                visible: root.canUndoLifts
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: strings.t("undo.removed").arg(root.removedLabel())
+                  color: Qt.darker(root.barForeground, 1.5)
+                  font.family: root.barFont
+                  font.pixelSize: Style.font.caption
+                  font.italic: true
+                  elide: Text.ElideRight
+                  Layout.fillWidth: true
+                  Layout.alignment: Qt.AlignVCenter
+                }
+
+                Button {
+                  text: strings.t("undo")
+                  foreground: Commons.Color.accent
+                  fontFamily: root.barFont
+                  fontSize: Style.font.bodySmall
+                  bordered: true
+                  Layout.alignment: Qt.AlignVCenter
+                  onClicked: root.undoRemove()
+                }
+              }
+            }
+
+            SectionCard {
+              width: parent.width
+              foreground: root.barForeground
+
               Text {
                 textFormat: Text.PlainText
                 text: strings.t("weight")
@@ -1712,6 +2100,7 @@ Panel {
                 fontFamily: root.barFont
                 unitText: strings.t("unit.kg")
                 trendFormat: strings.t("weight.trend")
+                avgFormat: strings.t("weight.avg")
               }
 
               // today's weight entry
@@ -1794,6 +2183,8 @@ Panel {
                 waterLabel: strings.t("goal.water")
                 burnLabel: strings.t("goal.burnPerMin")
                 weightGoalLabel: strings.t("goal.weightGoal")
+                trainingKcalLabel: strings.t("goal.trainingKcal")
+                trainingCarbsLabel: strings.t("goal.trainingCarbs")
                 onModified: function(key, value) { root.setGoal(key, value) }
               }
 
@@ -1839,6 +2230,83 @@ Panel {
                   font.pixelSize: Style.font.bodySmall
                   elide: Text.ElideRight
                 }
+              }
+            }
+          }
+
+          // ----- Cele (v4): reminders + food library -----
+          Column {
+            visible: root.view === "goals"
+            width: parent.width
+            spacing: Style.space(12)
+
+            SectionCard {
+              width: parent.width
+              foreground: root.barForeground
+
+              Text {
+                textFormat: Text.PlainText
+                text: strings.t("remind.title")
+                color: root.barForeground
+                font.family: root.barFont
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
+
+              Toggle {
+                width: parent.width
+                label: strings.t("remind.water.toggle")
+                description: strings.t("remind.water.desc")
+                checked: root.fitData.settings.waterReminder
+                foreground: root.barForeground
+                fontFamily: root.barFont
+                titleSize: Style.font.bodySmall
+                onClicked: root.setSetting("waterReminder", !root.fitData.settings.waterReminder)
+              }
+
+              GoalsBlock {
+                id: remindersBlock
+                width: parent.width
+                visible: root.fitData.settings.waterReminder
+                values: root.fitData.settings
+                foreground: root.barForeground
+                fontFamily: root.barFont
+                bar: root.bar
+                rows: [
+                  { key: "waterEvery", label: strings.t("remind.every"), from: Model.LIMITS.waterEveryMin,
+                    to: Model.LIMITS.waterEveryMax, step: 15 },
+                  { key: "waterFrom", label: strings.t("remind.from"), from: 0, to: 23, step: 1 },
+                  { key: "waterTo", label: strings.t("remind.to"), from: 1, to: 24, step: 1 }
+                ]
+                onModified: function(key, value) { root.setSetting(key, value) }
+              }
+
+              Toggle {
+                width: parent.width
+                label: strings.t("remind.summary.toggle")
+                description: strings.t("remind.summary.desc")
+                checked: root.fitData.settings.weeklySummary
+                foreground: root.barForeground
+                fontFamily: root.barFont
+                titleSize: Style.font.bodySmall
+                onClicked: root.setSetting("weeklySummary", !root.fitData.settings.weeklySummary)
+              }
+            }
+
+            SectionCard {
+              width: parent.width
+              foreground: root.barForeground
+
+              FoodsCard {
+                id: foodsCard
+                width: parent.width
+                foods: root.fitData.foods
+                strings: root.translations
+                error: root.foodError
+                foreground: root.barForeground
+                fontFamily: root.barFont
+                onSave: function(values) { root.saveFood(values) }
+                onRemove: function(id) { root.removeFood(id) }
               }
             }
           }

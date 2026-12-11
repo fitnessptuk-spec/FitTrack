@@ -16,7 +16,7 @@ Column {
   id: root
 
   property var goals: ({ kcal: 0, protein: 0, carbs: 0, fat: 0, water: 0,
-    burnPerMin: 0, weightGoal: 0 })
+    burnPerMin: 0, weightGoal: 0, trainingKcal: 0, trainingCarbs: 0 })
   // PanelSlider colours itself from the bar; passed through by the panel.
   property var bar: null
   property color foreground: Commons.Color.foreground
@@ -29,6 +29,26 @@ Column {
   property string waterLabel: ""
   property string burnLabel: ""
   property string weightGoalLabel: ""
+  property string trainingKcalLabel: ""
+  property string trainingCarbsLabel: ""
+
+  // v4: the row list is overridable, so the same slider + field rows serve
+  // the reminder settings too. `values` is what the rows read; it defaults to
+  // `goals` so existing callers keep working.
+  property var values: root.goals
+  property var rows: [
+    { key: "kcal", label: root.kcalLabel, from: 500, to: Model.LIMITS.goalKcalMax, step: 50 },
+    { key: "protein", label: root.proteinLabel, from: 0, to: Model.LIMITS.goalMacroMax, step: 5 },
+    { key: "carbs", label: root.carbsLabel, from: 0, to: Model.LIMITS.goalMacroMax, step: 5 },
+    { key: "fat", label: root.fatLabel, from: 0, to: Model.LIMITS.goalMacroMax, step: 5 },
+    { key: "water", label: root.waterLabel, from: 0, to: Model.LIMITS.waterMax, step: 250 },
+    { key: "burnPerMin", label: root.burnLabel, from: 0, to: Model.LIMITS.goalBurnPerMinMax, step: 1 },
+    // 0 doubles as "no weight goal", so the row starts at zero on purpose.
+    { key: "weightGoal", label: root.weightGoalLabel, from: 0, to: Model.LIMITS.goalWeightMax, step: 1 },
+    // Training-day bonus: added to kcal / carbs on a day with a workout or lift.
+    { key: "trainingKcal", label: root.trainingKcalLabel, from: 0, to: Model.LIMITS.trainingKcalMax, step: 50 },
+    { key: "trainingCarbs", label: root.trainingCarbsLabel, from: 0, to: Model.LIMITS.trainingCarbsMax, step: 5 }
+  ]
 
   signal modified(string key, int value)
 
@@ -68,16 +88,7 @@ Column {
   width: parent ? parent.width : 0
 
   Repeater {
-    model: [
-        { key: "kcal", label: root.kcalLabel, from: 500, to: Model.LIMITS.goalKcalMax, step: 50 },
-        { key: "protein", label: root.proteinLabel, from: 0, to: Model.LIMITS.goalMacroMax, step: 5 },
-        { key: "carbs", label: root.carbsLabel, from: 0, to: Model.LIMITS.goalMacroMax, step: 5 },
-        { key: "fat", label: root.fatLabel, from: 0, to: Model.LIMITS.goalMacroMax, step: 5 },
-        { key: "water", label: root.waterLabel, from: 0, to: Model.LIMITS.waterMax, step: 250 },
-        { key: "burnPerMin", label: root.burnLabel, from: 0, to: Model.LIMITS.goalBurnPerMinMax, step: 1 },
-        // 0 doubles as "no weight goal", so the row starts at zero on purpose.
-        { key: "weightGoal", label: root.weightGoalLabel, from: 0, to: Model.LIMITS.goalWeightMax, step: 1 }
-      ]
+    model: root.rows
 
     delegate: RowLayout {
       required property var modelData
@@ -91,7 +102,7 @@ Column {
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
         elide: Text.ElideRight
-        Layout.preferredWidth: Style.space(96)
+        Layout.preferredWidth: Style.space(116)
         Layout.alignment: Qt.AlignVCenter
       }
 
@@ -102,7 +113,7 @@ Column {
         maximum: modelData.to
         step: modelData.step
         integer: true
-        value: root.liveValue(modelData.key, root.goals[modelData.key] || 0)
+        value: root.liveValue(modelData.key, root.values[modelData.key] || 0)
         onMoved: function(v) { root.setLive(modelData.key, v) }
         onReleased: function(v) {
           root.clearLive(modelData.key)
@@ -118,7 +129,7 @@ Column {
         to: modelData.to
         stepSize: modelData.step
         fieldWidth: Style.space(62)
-        value: root.goals[modelData.key] || 0
+        value: root.values[modelData.key] || 0
         foreground: root.foreground
         fontFamily: root.fontFamily
         Layout.alignment: Qt.AlignVCenter

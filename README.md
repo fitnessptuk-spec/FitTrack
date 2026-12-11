@@ -49,9 +49,32 @@ Want your own prefix (e.g. `marek.fittrack`)? Change the directory name, the
   hides the block's progress and never notifies;
 - reaching the goal fires a one-shot notification ("Water goal reached") — at
   most once per day, so later writes that day stay quiet;
+- **reminders** (1.2) run inside the plugin, no systemd timer: only within the
+  set hours (default 9–21), at most every N minutes (default 60), only when you
+  are more than half a glass behind an even pace for the day, and never within
+  45 minutes of the last drink. The notification carries **Open / +250 ml /
+  Not today**; everything is set under **Goals → Reminders**;
 - every tap is clamped to the valid range (0–20000 ml) and written to
   `data.json` like any other entry: a day's water survives restarts, lands in
   the daily backup, and is exported and imported with everything else.
+
+## New in 1.2
+
+- **Foods**: type 2+ letters in the meal name — suggestions come from your own
+  library (starred) and a built-in list of basics. Pick one and enter only the
+  grams; kcal and macros are computed. Your own foods (per 100 g) live under
+  **Goals → My foods**; saving the same name updates it.
+- **Strength** (Week page): exercise, kg, reps, sets. Recent-exercise chips fill
+  the form with a **progression suggestion** (double progression 5–8 reps: after
+  8 reps +2.5 kg / ~5 %, otherwise +1 rep), an e1RM (Epley) mini chart, **PR**
+  marks and a record notification.
+- **Training days**: a kcal and carbs bonus (Goals) applied on days with a
+  workout or a lift; the hero says "training day".
+- **Weight**: a 7-day moving-average tick on the chart and in its header.
+- **Weekly summary** on Sunday from 19:00, once.
+- **IPC**: `omarchy-shell snax2.fittrack showView week|today|goals`,
+  `addWater 250`, `muteWater`, `checkReminders`.
+- Data schema **v4**; older files migrate on read.
 
 ## Data: read window and archive
 

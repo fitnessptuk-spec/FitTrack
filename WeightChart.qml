@@ -10,7 +10,11 @@ import qs.Ui
 Column {
   id: root
 
-  property var days: []            // [{ weight: number|null, dayLabel: string }]
+  property var days: []            // [{ weight: number|null, avg: number|null, dayLabel: string }]
+  // v4: the 7-day trailing average, drawn as a tick across each column and
+  // named in the header. It is the number to watch: daily weigh-ins swing with
+  // water and salt, the average moves with tissue.
+  property string avgFormat: "%1"
   property color foreground: Commons.Color.foreground
   property string fontFamily: Style.font.family
   property string unitText: "kg"
@@ -32,6 +36,8 @@ Column {
     for (var i = 0; i < root.days.length; i++) {
       var w = root.days[i].weight
       if (w !== null && w !== undefined) vals.push(w)
+      var a = root.days[i].avg
+      if (a !== null && a !== undefined && w !== null && w !== undefined) vals.push(a)
     }
     if (vals.length === 0) return { min: 0, max: 1, any: false, first: null, last: null }
     var mn = Math.min.apply(null, vals)
@@ -39,6 +45,12 @@ Column {
     if (root.goalWeight > 0) { mn = Math.min(mn, root.goalWeight); mx = Math.max(mx, root.goalWeight) }
     if (mx - mn < 1) { mn -= 0.5; mx += 0.5 }
     return { min: mn, max: mx, any: true, first: vals[0], last: vals[vals.length - 1] }
+  }
+
+  readonly property var latestAvg: {
+    for (var i = root.days.length - 1; i >= 0; i--)
+      if (root.days[i].avg !== null && root.days[i].avg !== undefined) return root.days[i].avg
+    return null
   }
 
   readonly property real delta: (root.range.any && root.range.first !== null && root.range.last !== null)
@@ -98,6 +110,15 @@ Column {
       Layout.alignment: Qt.AlignVCenter
     }
     Item { Layout.fillWidth: true }
+    Text {
+      visible: root.latestAvg !== null && root.range.any
+      textFormat: Text.PlainText
+      text: root.latestAvg !== null ? root.avgFormat.arg(Commons.I18n.formatNumber(root.latestAvg, 1)) : ""
+      color: Qt.darker(root.foreground, 1.3)
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      Layout.alignment: Qt.AlignVCenter
+    }
   }
 
   Row {
@@ -156,6 +177,21 @@ Column {
                 easing.type: Easing.OutCubic
               }
             }
+          }
+
+          // 7-day average tick, only over days that have a weigh-in (the
+          // scale is fitted to those; an average on an empty day would float).
+          Rectangle {
+            readonly property bool shown: modelData.avg !== null && modelData.avg !== undefined
+              && modelData.weight !== null && modelData.weight !== undefined
+            visible: shown
+            x: -Style.space(2)
+            width: parent.width + Style.space(4)
+            height: Style.space(2)
+            radius: height / 2
+            y: shown ? root.barMax - root.barHeight(modelData.avg) - height / 2 : 0
+            color: root.foreground
+            opacity: 0.75
           }
         }
 

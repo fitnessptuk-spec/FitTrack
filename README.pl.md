@@ -38,6 +38,31 @@ Chcesz własny prefiks (np. `marek.fittrack`): zmień nazwę katalogu, `id` w
 - klik w wiersz pozwala go edytować (z zachowaniem id i godziny), usunięty
   wiersz wraca przez „Cofnij".
 
+## Nowe w 1.2
+
+- **Przypomnienia o wodzie** liczone w pluginie (bez timera systemd): tylko w
+  ustawionych godzinach (domyślnie 9–21), najwyżej co N minut (domyślnie 60),
+  tylko gdy jesteś w tyle względem równego tempa na dziś (o ponad pół szklanki),
+  i nie w ciągu 45 minut od ostatniego picia. Powiadomienie ma przyciski
+  **Otwórz / +250 ml / Nie dziś**. Wszystko ustawiasz w **Cele → Przypomnienia**.
+- **Produkty**: w polu posiłku wpisz 2+ litery — pod spodem podpowiedzi z
+  Twojej biblioteki (gwiazdka) i z wbudowanej listy podstawowych produktów.
+  Wybór → wpisujesz tylko gramy, panel liczy kcal i makro. Własne produkty
+  (na 100 g) dodajesz w **Cele → Moje produkty**; ta sama nazwa aktualizuje wpis.
+- **Siła** (strona Tydzień): ćwiczenie, kg, powtórzenia, serie. Chipy ostatnich
+  ćwiczeń wypełniają formularz **propozycją progresji** (podwójna progresja
+  5–8 powt.: po 8 powtórzeniach +2,5 kg / ~5 %, inaczej +1 powtórzenie), pod
+  formularzem mini-wykres e1RM (Epley), rekordy oznaczone **PR** + powiadomienie.
+- **Dzień treningowy**: w Celach bonus kcal i węgli dodawany w dni z treningiem
+  lub serią siłową — hero pokazuje wtedy „dzień treningowy".
+- **Waga**: kreska średniej kroczącej 7 dni na wykresie i w nagłówku.
+- **Podsumowanie tygodnia** w niedzielę od 19:00 (raz): średnie kcal i białko,
+  dni w celu, treningi, zmiana średniej wagi, dni z celem wody.
+- **IPC**: `omarchy-shell snax2.fittrack showView week|today|goals`,
+  `addWater 250`, `muteWater`, `checkReminders` (np. pod skrót klawiszowy).
+- Schemat danych **v4** (`settings`, `foods`, `lifts`, `waterAt`, bonusy
+  treningowe); starsze pliki migrują się same przy odczycie.
+
 ## Dane: okno odczytu i archiwum
 
 - `days` — ostatnie 120 dni: z nich liczą się wykresy, tygodnie, serie i
