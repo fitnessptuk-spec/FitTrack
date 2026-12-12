@@ -782,28 +782,60 @@ Panel {
   // (a logged meal, a watcher reload of a hand edit) aborts it and keeps
   // everything — see Model.matchesSnapshot.
   property bool pendingPurge: false
-  property string pendingDumpName: ""
-  // The revision the arm stamped, and the byte-exact copy the confirm wrote:
-  // both tie the confirmation and the completion to one specific dataset.
+  // The revision the arm stamped ties the confirmation to one dataset.
   property int pendingPurgeRev: -1
-  property string pendingSnapshotText: ""
+  // A confirmed write in flight. Its name, path and byte-exact snapshot are
+  // owned by that one write: the arm window (purgeTimer) never touches them,
+  // and no new arm/confirm is accepted until the write reports back. Without
+  // that, a timeout could clear the state mid-write, a later confirmation
+  // could install its own snapshot, and the first write's late onSaved would
+  // purge against a copy that is not on disk yet.
+  property bool purgeWriteInFlight: false
+  property string inFlightDumpName: ""
+  property string inFlightDumpPath: ""
+  property string inFlightSnapshotText: ""
+  // Stamp of the last recovery file and how many were written in that second,
+  // so two writes in one second still get distinct files.
+  property string lastDumpStamp: ""
+  property int lastDumpSeq: 0
   Timer {
     id: purgeTimer
     interval: 10000
     onTriggered: {
-      if (!root.pendingPurge) return
-      // The arm also covers the write itself, so a save that comes back after
-      // the window closes finds no pending dump to act on.
+      // Only the unconfirmed arm expires; a confirmed write is finished by
+      // its own onSaved / onSaveFailed.
+      if (!root.pendingPurge || root.purgeWriteInFlight) return
       root.clearPendingPurge()
       root.setStatus("data.purgeTimeout", "", true)
     }
   }
   function clearPendingPurge() {
     root.pendingPurge = false
-    root.pendingDumpName = ""
     root.pendingPurgeRev = -1
-    root.pendingSnapshotText = ""
     purgeTimer.stop()
+  }
+  function finishPurgeWrite() {
+    root.purgeWriteInFlight = false
+    root.inFlightDumpName = ""
+    root.inFlightDumpPath = ""
+    root.inFlightSnapshotText = ""
+  }
+  // Unique recovery file name. Built from the date parts, not Qt.formatDate,
+  // so it stays ASCII in every locale; seconds plus a per-second sequence
+  // keep two writes from ever replacing each other's copy.
+  function nextDumpName() {
+    var when = new Date()
+    function two(n) { var t = String(n); return t.length < 2 ? "0" + t : t }
+    var stamp = Model.dayKey(when) + "-"
+      + two(when.getHours()) + two(when.getMinutes()) + two(when.getSeconds())
+    if (stamp === root.lastDumpStamp) {
+      root.lastDumpSeq++
+    } else {
+      root.lastDumpStamp = stamp
+      root.lastDumpSeq = 1
+    }
+    var suffix = root.lastDumpSeq > 1 ? "-" + root.lastDumpSeq : ""
+    return "fittrack-archive-" + stamp + suffix + ".json"
   }
 
   // The copy is written from memory through its own FileView (same pattern as
@@ -820,26 +852,29 @@ Panel {
     // turn the click into an error, not a deletion, and a dataset that moved
     // while the copy was being written must abort, not purge.
     onSaved: {
-      if (root.pendingDumpName === "") return
-      var name = root.pendingDumpName
-      if (!Model.matchesSnapshot(root.fitData, root.pendingSnapshotText)) {
-        root.clearPendingPurge()
+      if (!root.purgeWriteInFlight || archiveDumpFile.path !== root.inFlightDumpPath) return
+      var name = root.inFlightDumpName
+      var snapshot = root.inFlightSnapshotText
+      root.finishPurgeWrite()
+      if (!Model.matchesSnapshot(root.fitData, snapshot)) {
         root.setStatus("data.purgeAborted", "", true)
         return
       }
-      root.clearPendingPurge()
       root.commit(Model.clearArchive(root.fitData))
       root.setStatus("data.purged", name)
     }
     onSaveFailed: {
-      if (root.pendingDumpName === "") return
-      root.clearPendingPurge()
+      if (!root.purgeWriteInFlight || archiveDumpFile.path !== root.inFlightDumpPath) return
+      root.finishPurgeWrite()
       root.setStatus("data.purgeFail", "", true)
     }
   }
 
   function purgeArchiveClicked() {
     if (root.archivedDays === 0) return
+    // One write at a time: clicks while the copy is being saved are ignored,
+    // so they can neither arm nor replace the in-flight snapshot.
+    if (root.purgeWriteInFlight) return
     var rev = (root.fitData && typeof root.fitData.rev === "number") ? root.fitData.rev : 0
     if (!root.pendingPurge) {
       root.pendingPurge = true
@@ -857,23 +892,19 @@ Panel {
       root.setStatus("data.purgeStale", "", true)
       return
     }
-    // The stamp comes from the date parts, not from Qt.formatDate: the name of
-    // the recovery file has to stay ASCII in every locale (Qt formats digits
-    // with the locale the shell started with), and two purges on one day must
-    // not overwrite each other's copy. The newest file is also what Import
-    // picks, so recovery is one click.
-    var when = root.now
-    var hh = String(when.getHours())
-    if (hh.length < 2) hh = "0" + hh
-    var mm = String(when.getMinutes())
-    if (mm.length < 2) mm = "0" + mm
-    var name = "fittrack-archive-" + root.todayKey + "-" + hh + mm + ".json"
-    root.pendingDumpName = name
+    // The confirmation landed inside the window: the arm is consumed and the
+    // write now owns the operation until onSaved / onSaveFailed.
+    root.clearPendingPurge()
+    // The newest file is also what Import picks, so recovery is one click.
+    var name = root.nextDumpName()
+    root.inFlightDumpName = name
+    root.inFlightDumpPath = root.downloadsDir + "/" + name
     // The snapshot is the byte-exact copy about to be written; onSaved
     // compares the live dataset against it before emptying the archive.
-    root.pendingSnapshotText = Model.serialize(root.fitData)
-    archiveDumpFile.path = root.downloadsDir + "/" + name
-    archiveDumpFile.setText(root.pendingSnapshotText)
+    root.inFlightSnapshotText = Model.serialize(root.fitData)
+    root.purgeWriteInFlight = true
+    archiveDumpFile.path = root.inFlightDumpPath
+    archiveDumpFile.setText(root.inFlightSnapshotText)
   }
 
 

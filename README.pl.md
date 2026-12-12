@@ -72,7 +72,7 @@ Chcesz własny prefiks (np. `marek.fittrack`): zmień nazwę katalogu, `id` w
 - czyszczenie archiwum to świadoma decyzja — trzeci przycisk na karcie Cele
   (widoczny tylko gdy archiwum coś zawiera), uzbrajany drugim kliknięciem w 10 s.
   Zanim archiwum zniknie, panel pisze **pełną** kopię pliku do
-  `~/Downloads/fittrack-archive-<data-HHmm>.json`, a `Import` potrafi ją
+  `~/Downloads/fittrack-archive-<data-HHmmss>.json`, a `Import` potrafi ją
   wczytać z powrotem (to ten sam glob, który importuje). Usunięcie dochodzi
   tylko gdy zbiór danych jest nadal bajtowo identyczny z zapisaną kopią i ma
   tę samą rewizję, którą uzbroił pierwszy klik — każda zmiana w międzyczasie

@@ -5,7 +5,7 @@ weekly summary, a kcal trend and day streaks. Runs on Omarchy (Quickshell, Qt
 Quick). The interface follows the shell's language — `pl` and `en` catalogs
 live in `i18n/`.
 
-Version: 1.2.0 (data schema **v3** — `days` + `archive`).
+Version: 1.1.1 (data schema **v3** — `days` + `archive`).
 
 ## Installation
 
@@ -85,7 +85,7 @@ Want your own prefix (e.g. `marek.fittrack`)? Change the directory name, the
 - emptying the archive is a deliberate decision — a third button on the Goals
   page (visible only while the archive holds something), armed by a second
   click within 10 s. Before the archive disappears, the panel writes a **full**
-  copy of the file to `~/Downloads/fittrack-archive-<date-HHmm>.json`, and
+  copy of the file to `~/Downloads/fittrack-archive-<date-HHmmss>.json`, and
   `Import` can read it back (the same glob Import uses, so recovery is one
   click). The delete only goes through while the live dataset is still
   byte-identical to that copy and carries the same revision the first click

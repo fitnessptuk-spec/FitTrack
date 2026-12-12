@@ -477,7 +477,7 @@ użytkownik tracił ją nie „na żądanie", tylko przy okazji wpisywania obiad
   (md-delete `F01B4`, `hoverColor: Commons.Color.urgent` jak przy czyszczeniu
   schowka), widoczny tylko gdy archiwum coś zawiera; uzbraja się 10 s dokładnie
   jak import. Zanim archiwum zostanie puste, panel pisze **pełną** kopię pliku do
-  `~/Downloads/fittrack-archive-<data-HHmm>.json` — to ten sam glob, który czyta
+  `~/Downloads/fittrack-archive-<data-HHmmss>.json` — to ten sam glob, który czyta
   import, więc odzyskanie to jeden klik (Import wybiera najnowszy).
   Czyszczenie dzieje się w `onSaved`, przy `onSaveFailed` nie znika nic.
 
